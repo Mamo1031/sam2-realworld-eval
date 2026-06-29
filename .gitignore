@@ -1,0 +1,26 @@
+# Python / uv
+.venv/
+__pycache__/
+*.pyc
+
+# Third-party source (cloned, not vendored)
+external/
+
+# Model weights
+checkpoints/
+*.pt
+*.pth
+
+# Self-captured media & generated artifacts
+data/raw/*.mp4
+data/raw/*.mov
+data/raw/*.MOV
+data/frames/*/
+outputs/*/
+
+# Local working files (not for sharing)
+CLAUDE.md
+tasks/
+
+# Keep placeholders
+!**/.gitkeep
