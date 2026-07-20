@@ -1,21 +1,21 @@
-# 撮影動画の置き場所（data/raw/）
+# Where captured videos go (data/raw/)
 
-撮った mp4 を **下記のファイル名そのまま** ここに置いてください。パイプライン（`extract_frames.py`）がこの名前で動画を探します。
+Place your recorded mp4 files here **using exactly the file names below**. The pipeline (`extract_frames.py`) looks up videos by these names.
 
-## ルール
-- **1クリップ＝1条件**（条件を混ぜない）。失敗の原因を切り分けるため。
-- 各 10〜30秒・30fps程度。スマホ横向き推奨。
-- 対象は 1〜3個まで。最初のフレームに対象がはっきり写っていること（そこにプロンプトを置く）。
-- 撮ったら `data/metadata.csv` の `lighting / distance_speed / notes` を埋める。
+## Rules
+- **One clip = one condition** (never mix conditions), so that failure causes stay separable.
+- 10-30 seconds each, ~30 fps. Landscape phone orientation recommended.
+- 1-3 objects at most. The target must be clearly visible in the first frame (the prompt is placed there).
+- After shooting, fill in `lighting / distance_speed / notes` in `data/metadata.csv`.
 
-## 撮影する5本（時間優先でこの構成に確定）
-| ファイル名 | 変える条件 | 狙う失敗 | 撮影のコツ |
+## The 5 clips to shoot (scoped down for time)
+| file name | condition varied | targeted failure | shooting tips |
 |---|---|---|---|
-| `A_baseline.mp4` | 明るい・低速・遮蔽なし・背景単純 | 成功例の確保 | 対象を大きく中央に、ゆっくり動かす |
-| `B1_occlusion_short.mp4` | 短い遮蔽(1〜2秒)→同じ位置に再登場 | 再同定失敗 | 手か別の物で**完全に**隠してすぐ戻す |
-| `D_similar.mp4` | そっくりな物が対象の近くを通過/交差 | ID乗り換え | 似た物を対象の**真横を横切らせる**／位置を入替え |
-| `E_fastmotion.mp4` | 素早く動かす(モーションブラー) | 追従遅れ・ロスト | 画面端→端へ高速で何度かスイング |
-| `F_thin.mp4` | 細い物(ケーブル/コード/茎) | 境界マスク崩壊 | 本当に細い物を選ぶ。見失いより**輪郭の粗さ**が見所 |
+| `A_baseline.mp4` | bright, slow, no occlusion, simple background | secure a success case | keep the target large and centered, move it slowly |
+| `B1_occlusion_short.mp4` | brief occlusion (1-2 s) -> reappears at the same spot | re-identification failure | **fully** hide it with a hand or another object, then reveal |
+| `D_similar.mp4` | a look-alike passes/crosses near the target | ID switch | make the look-alike **cross right next to** the target / swap positions |
+| `E_fastmotion.mp4` | fast movement (motion blur) | tracking lag / loss | swing quickly edge-to-edge several times |
+| `F_thin.mp4` | thin object (cable / cord / stem) | mask boundary collapse | pick something genuinely thin; the point of interest is **boundary roughness** rather than losing the target |
 
-> 対象は **A/B1/D/E で同じ物**を使うと効率的（D のために“そっくりな物”が1個必要）。`F` だけ細い物に変える。
-> C/G/H/I は時間の都合で対象外（評価スコープ外として report/ に明記済み）。
+> Using the **same object across A/B1/D/E** is efficient (D additionally needs one "look-alike"). Only `F` switches to a thin object.
+> C/G/H/I were dropped for time; they are documented as out of scope in report/.
