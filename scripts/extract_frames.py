@@ -1,11 +1,11 @@
-"""動画 -> JPEGフレーム列 (SAM2 video predictor 用)。
+"""Video -> JPEG frame sequence (for the SAM2 video predictor).
 
-使い方:
+Usage:
   uv run python scripts/extract_frames.py --clip A_baseline
   uv run python scripts/extract_frames.py --clip E_fastmotion --fps 15 --max-size 1024
   uv run python scripts/extract_frames.py --video path/to.mov --clip myclip
 
-出力: data/frames/<clip>/00000.jpg ...
+Output: data/frames/<clip>/00000.jpg ...
 """
 import argparse
 import glob
@@ -16,22 +16,22 @@ import sys
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--clip", required=True, help="クリップID (= data/raw/<clip>.mp4, 出力 data/frames/<clip>/)")
-    ap.add_argument("--video", default=None, help="動画パス (省略時 data/raw/<clip>.mp4)")
-    ap.add_argument("--fps", type=float, default=None, help="抽出fps (省略=元のfpsのまま)")
-    ap.add_argument("--max-size", type=int, default=1024, help="長辺の最大px (0で無効, SAM2内部は1024)")
+    ap.add_argument("--clip", required=True, help="clip ID (= data/raw/<clip>.mp4, output data/frames/<clip>/)")
+    ap.add_argument("--video", default=None, help="video path (default: data/raw/<clip>.mp4)")
+    ap.add_argument("--fps", type=float, default=None, help="extraction fps (default: keep source fps)")
+    ap.add_argument("--max-size", type=int, default=1024, help="cap on the longer side in px (0 disables; SAM2 uses 1024 internally)")
     args = ap.parse_args()
 
     video = args.video or f"data/raw/{args.clip}.mp4"
     if not os.path.exists(video):
-        # mov/MOV も探す
+        # also look for mov/MOV
         for ext in (".mov", ".MOV", ".mp4"):
             cand = f"data/raw/{args.clip}{ext}"
             if os.path.exists(cand):
                 video = cand
                 break
     if not os.path.exists(video):
-        sys.exit(f"動画が見つかりません: {video}\n  data/raw/ に置くか、--video で指定してください。")
+        sys.exit(f"Video not found: {video}\n  Place it under data/raw/ or pass --video.")
 
     out = f"data/frames/{args.clip}"
     os.makedirs(out, exist_ok=True)
@@ -43,7 +43,7 @@ def main():
         vf.append(f"fps={args.fps}")
     if args.max_size and args.max_size > 0:
         m = args.max_size
-        # 長辺をmにキャップ・アスペクト維持・拡大はしない
+        # cap the longer side at m, keep aspect ratio, never upscale
         vf.append(f"scale='min({m},iw)':'min({m},ih)':force_original_aspect_ratio=decrease")
 
     cmd = ["ffmpeg", "-y", "-i", video]
@@ -54,7 +54,7 @@ def main():
 
     n = len(glob.glob(f"{out}/*.jpg"))
     if n == 0:
-        sys.exit(f"フレームが0枚でした。動画を確認してください: {video}")
+        sys.exit(f"No frames were extracted. Check the video: {video}")
     print(f"OK: {n} frames -> {out}")
 
 
