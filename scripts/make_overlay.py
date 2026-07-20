@@ -1,10 +1,10 @@
-"""data/frames/<clip> と outputs/<clip>/masks からオーバーレイ動画を生成する。
-マスクが空のフレーム(=見失い)は赤枠+LOST表示。
+"""Render an overlay video from data/frames/<clip> and outputs/<clip>/masks.
+Frames with an empty mask (= target lost) get a red border + "LOST" label.
 
-使い方:
+Usage:
   uv run python scripts/make_overlay.py --clip A_baseline --fps 24
 
-出力: outputs/<clip>/overlay.mp4
+Output: outputs/<clip>/overlay.mp4
 """
 import argparse
 import glob
@@ -19,19 +19,19 @@ def main():
     ap.add_argument("--clip", required=True)
     ap.add_argument("--fps", type=float, default=24.0)
     ap.add_argument("--alpha", type=float, default=0.5)
-    ap.add_argument("--tag", default="", help="outputs/<clip>_<tag>/ を使う (モデル比較用)")
+    ap.add_argument("--tag", default="", help="use outputs/<clip>_<tag>/ (for model comparison)")
     args = ap.parse_args()
 
     frames = sorted(glob.glob(f"data/frames/{args.clip}/*.jpg"))
     if not frames:
-        raise SystemExit(f"フレームがありません: data/frames/{args.clip}")
+        raise SystemExit(f"No frames found: data/frames/{args.clip}")
     out_dir = f"outputs/{args.clip}" + (f"_{args.tag}" if args.tag else "")
     masks_dir = f"{out_dir}/masks"
     h, w = cv2.imread(frames[0]).shape[:2]
 
     out_path = f"{out_dir}/overlay.mp4"
     vw = cv2.VideoWriter(out_path, cv2.VideoWriter_fourcc(*"mp4v"), args.fps, (w, h))
-    color = np.array([0, 0, 255], np.uint8)  # BGR: 赤
+    color = np.array([0, 0, 255], np.uint8)  # BGR: red
 
     for i, fp in enumerate(frames):
         img = cv2.imread(fp)
