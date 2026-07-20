@@ -1,17 +1,18 @@
-"""SAM2で1クリップの特定物体を追跡し、マスク・ログを保存する。
+"""Track one specific object through a clip with SAM2 and save masks + a log.
 
-初フレームのプロンプト指定 (いずれか):
-  --box x0 y0 x1 y1                対象を囲む矩形
-  --points "x,y,1 x,y,0"           点 (1=対象, 0=背景)
-  data/prompts/<clip>.json         {"box":[...]} または {"points":[[x,y,1],...]}
-プロンプト未指定なら frame0 を outputs/<clip>/frame0.jpg に保存して終了(座標確認用)。
+Prompt for the initial frame (one of):
+  --box x0 y0 x1 y1                rectangle around the target
+  --points "x,y,1 x,y,0"           points (1 = target, 0 = background)
+  data/prompts/<clip>.json         {"box": [...]} or {"points": [[x,y,1], ...]}
+If no prompt is given, frame0 is saved to outputs/<clip>/frame0.jpg (for picking
+coordinates) and the script exits.
 
-使い方:
-  uv run python scripts/track.py --clip A_baseline                       # まず座標確認
-  uv run python scripts/track.py --clip A_baseline --box 320 180 520 400 # 追跡実行
-  uv run python scripts/track.py --clip A_baseline --model tiny ...      # 軽量モデル
+Usage:
+  uv run python scripts/track.py --clip A_baseline                       # first: check coordinates
+  uv run python scripts/track.py --clip A_baseline --box 320 180 520 400 # run tracking
+  uv run python scripts/track.py --clip A_baseline --model tiny ...      # lightweight model
 
-出力: outputs/<clip>/masks/00000.png ..., track_log.csv, prompt.json
+Output: outputs/<clip>/masks/00000.png ..., track_log.csv, prompt.json
 """
 import argparse
 import csv
@@ -48,22 +49,22 @@ def main():
     ap.add_argument("--clip", required=True)
     ap.add_argument("--model", default="large", choices=list(MODELS))
     ap.add_argument("--box", type=float, nargs=4, default=None, metavar=("X0", "Y0", "X1", "Y1"))
-    ap.add_argument("--points", default=None, help='"x,y,1 x,y,0" (1=対象, 0=背景)')
+    ap.add_argument("--points", default=None, help='"x,y,1 x,y,0" (1 = target, 0 = background)')
     ap.add_argument("--obj-id", type=int, default=1)
     ap.add_argument("--prompt-frame", type=int, default=None,
-                    help="プロンプトを置くフレーム番号 (省略時: prompts/<clip>.json の frame か 0)。追跡はこのフレーム以降。")
-    ap.add_argument("--tag", default="", help="出力先を outputs/<clip>_<tag>/ に分ける (モデル比較用)")
-    ap.add_argument("--offload-state", action="store_true", help="長尺でVRAM不足時に状態もCPUへ退避")
+                    help="frame index to place the prompt on (default: 'frame' in prompts/<clip>.json, else 0). Tracking starts from this frame.")
+    ap.add_argument("--tag", default="", help="write outputs to outputs/<clip>_<tag>/ (for model comparison)")
+    ap.add_argument("--offload-state", action="store_true", help="offload inference state to CPU when VRAM runs out on long clips")
     args = ap.parse_args()
 
     frames_dir = f"data/frames/{args.clip}"
     frames = sorted(glob.glob(f"{frames_dir}/*.jpg"))
     if not frames:
-        sys.exit(f"フレームがありません: {frames_dir}\n  先に extract_frames.py を実行してください。")
+        sys.exit(f"No frames found: {frames_dir}\n  Run extract_frames.py first.")
     out_dir = f"outputs/{args.clip}" + (f"_{args.tag}" if args.tag else "")
     os.makedirs(out_dir, exist_ok=True)
 
-    # --- プロンプト解決 ---
+    # --- resolve prompt ---
     box = np.array(args.box, np.float32) if args.box else None
     pts = labs = None
     if args.points:
@@ -85,13 +86,13 @@ def main():
         cv2.imwrite(f"{out_dir}/frame0.jpg", img0)
         h, w = img0.shape[:2]
         sys.exit(
-            f"プロンプト未指定。{out_dir}/frame0.jpg (size {w}x{h}) で対象の座標を決め、\n"
-            f'  --box x0 y0 x1 y1  または  --points "x,y,1"  を付けて再実行してください。'
+            f"No prompt given. Pick target coordinates on {out_dir}/frame0.jpg (size {w}x{h}) and rerun with\n"
+            f'  --box x0 y0 x1 y1  or  --points "x,y,1".'
         )
 
     cfg, ckpt = MODELS[args.model]
     if not os.path.exists(ckpt):
-        sys.exit(f"checkpoint がありません: {ckpt}\n  external/sam2/checkpoints/download_ckpts.sh 等で取得してください。")
+        sys.exit(f"Checkpoint not found: {ckpt}\n  Fetch it with external/sam2/checkpoints/download_ckpts.sh or similar.")
 
     predictor = build_sam2_video_predictor(cfg, ckpt, device="cuda")
     masks_dir = f"{out_dir}/masks"
