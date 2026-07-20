@@ -1,6 +1,6 @@
 clip_id,file,target_object,condition_varied,lighting,distance_speed,expected_failure,notes
-A_baseline,A_baseline.mov,メイン対象(絵柄付き白マグ),明るい/低速/遮蔽なし/背景単純,室内照明・明るい,近距離(~0.5-1m)/低速,成功例の確保,手で持ってゆっくり動かす。白壁+木床。11.2s/336f
-B1_occlusion_short,B1_occlusion_short.mov,メイン対象,短い遮蔽→同じ位置に再登場,室内照明・明るい,近距離/静置+遮蔽,再同定失敗,床に静置したマグを短時間完全遮蔽。11.7s/350f
-D_similar,D_similar.mov,メイン対象+そっくりな物,似た物が対象近傍を通過/交差,室内照明・明るい,近距離/低速,ID乗り換え,同柄の白マグを近傍で交差。12.5s/374f
-E_fastmotion,E_fastmotion.mov,メイン対象,高速移動/モーションブラー,室内照明・明るい,近距離/高速スイング,追従遅れ・ロスト,対象は frame80 で初登場→prompt-frame=80 で対応。5.7s/171f
-F_thin,F_thin.mov,細い物(白い充電ケーブル),細い構造,室内照明・明るい,近距離/静止〜低速,境界マスク崩壊,床に置いた白ケーブル(ループ形状)。点プロンプト3点。11.3s/338f
+A_baseline,A_baseline.mov,main target (patterned white mug),bright / slow / no occlusion / simple background,indoor lighting (bright),close (~0.5-1m) / slow,secure a success case,Hand-held slow movement. White wall + wood floor. 11.2s/336f
+B1_occlusion_short,B1_occlusion_short.mov,main target,brief full occlusion -> reappears at same spot,indoor lighting (bright),close / static + occlusion,re-identification failure,Mug placed on floor briefly fully occluded. 11.7s/350f
+D_similar,D_similar.mov,main target + look-alike,look-alike passes/crosses near target,indoor lighting (bright),close / slow,ID switch,Look-alike mug with same pattern crosses nearby. 12.5s/374f
+E_fastmotion,E_fastmotion.mov,main target,fast motion / motion blur,indoor lighting (bright),close / fast swings,tracking lag / loss,Target first appears at frame 80 -> prompt-frame=80. 5.7s/171f
+F_thin,F_thin.mov,thin object (white charging cable),thin structure,indoor lighting (bright),close / static to slow,mask boundary collapse,White cable loop on floor. 3 positive point prompts. 11.3s/338f
