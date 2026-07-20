@@ -1,52 +1,52 @@
 # sam2-realworld-eval
 
-**SAM2（動画オブジェクト追跡）** を、**自撮りの実世界データ**で批判的に評価するリポジトリ。室内の特定物体（個体）を追跡し、失敗モードを1条件ずつ分離した5クリップで成功/失敗の境界を検証する。
+A critical evaluation of **SAM2 (video object tracking)** on **self-captured real-world data**. A specific personal object is tracked indoors across 5 clips, each isolating a single failure-inducing condition, to probe where tracking succeeds and where it breaks.
 
-## セットアップ（uv管理）
+## Setup (managed with uv)
 
 ```bash
-uv sync                                   # Python3.12 + torch2.5.1(cu121) など
-git clone --depth 1 https://github.com/facebookresearch/sam2.git external/sam2   # 済みなら不要
+uv sync                                   # Python 3.12 + torch 2.5.1 (cu121) etc.
+git clone --depth 1 https://github.com/facebookresearch/sam2.git external/sam2   # skip if already cloned
 SAM2_BUILD_CUDA=0 uv pip install --no-build-isolation -e ./external/sam2
-# checkpoints/ に sam2.1_hiera_{tiny,large}.pt を配置済み
+# place sam2.1_hiera_{tiny,large}.pt under checkpoints/
 ```
 
-> driver 535 のため PyTorch は **cu121**（cu124はdriver≥550で不可）。`SAM2_BUILD_CUDA=0` はオプションのCUDA後処理拡張をスキップ（結果に影響なし）。
+> PyTorch uses **cu121** because of driver 535 (cu124 requires driver >= 550). `SAM2_BUILD_CUDA=0` skips the optional CUDA post-processing extension (no effect on results).
 
-## ワークフロー（1クリップ）
+## Workflow (one clip)
 
 ```bash
 CLIP=A_baseline
-# 1. data/raw/<clip>.mp4 に動画を置く（命名は data/raw/README.md）
-uv run python scripts/extract_frames.py --clip $CLIP            # 2. 動画→フレーム
-uv run python scripts/track.py          --clip $CLIP            # 3. frame0.jpg 出力(座標確認)
-uv run python scripts/track.py          --clip $CLIP --box 320 180 520 400   # 4. 追跡
+# 1. put the video at data/raw/<clip>.mp4 (naming: see data/raw/README.md)
+uv run python scripts/extract_frames.py --clip $CLIP            # 2. video -> frames
+uv run python scripts/track.py          --clip $CLIP            # 3. writes frame0.jpg (pick coordinates)
+uv run python scripts/track.py          --clip $CLIP --box 320 180 520 400   # 4. track
 uv run python scripts/make_overlay.py   --clip $CLIP            # 5. overlay.mp4
-uv run python scripts/eval.py           --clip $CLIP            # 6. 指標
+uv run python scripts/eval.py           --clip $CLIP            # 6. metrics
 ```
 
-出力: `outputs/<clip>/`（`masks/`, `overlay.mp4`, `track_log.csv`, `prompt.json`）
+Output: `outputs/<clip>/` (`masks/`, `overlay.mp4`, `track_log.csv`, `prompt.json`)
 
-- **プロンプト**: `--box x0 y0 x1 y1` / `--points "x,y,1 x,y,0"`（1=対象,0=背景）/ `data/prompts/<clip>.json`
-- **モデル**: `--model large`（既定・高品質）/ `tiny`（高速・アブレーション用）
-- **長尺でVRAM不足**: `track.py --offload-state`、または `extract_frames.py --fps 10 --max-size 1024`
+- **Prompts**: `--box x0 y0 x1 y1` / `--points "x,y,1 x,y,0"` (1 = target, 0 = background) / `data/prompts/<clip>.json`
+- **Models**: `--model large` (default, high quality) / `tiny` (fast, for ablations)
+- **Long clips / low VRAM**: `track.py --offload-state`, or `extract_frames.py --fps 10 --max-size 1024`
 
-## 評価指標（eval.py）
+## Metrics (eval.py)
 
-- `present_ratio` … マスクが存在したフレーム割合
-- `frames_until_lost` … 最初に見失うまでのフレーム数（-1=最後まで保持）
-- `max_centroid_jump` … 重心の最大移動量(px)。大きいとID乗り換え/飛びの疑い
-- スパースGT（`outputs/<clip>/gt/<frame>.png`）を置けば **mean IoU** も算出
+- `present_ratio` … fraction of frames with a non-empty mask
+- `frames_until_lost` … frame index of the first lost frame (-1 = never lost)
+- `max_centroid_jump` … max centroid displacement (px); large values hint at ID switches / jumps
+- with sparse GT (`outputs/<clip>/gt/<frame>.png`), **mean IoU** is also reported
 
-## 撮影プロトコル
+## Capture protocol
 
-`data/raw/README.md` の **5本（A・B1・D・E・F）**（成功例＋代表的な失敗4モード）に従う。
+Follow the **5 clips (A, B1, D, E, F)** in `data/raw/README.md` (one success case + four representative failure modes).
 
-## 結果
+## Results
 
-評価レポート（実験結果・失敗分析・アブレーション）は [`report/report.pdf`](report/report.md) を参照。主な結論：
+See [`report/report.md`](report/report.md) for the full evaluation report (experiments, failure analysis, ablation). Key conclusions:
 
-- 短時間の完全遮蔽・類似物体の交差には予想以上に頑健（正しくLOST→再同定、ID乗り換えなし）
-- 強いモーションブラー下では壁のブラー痕を「対象」として追跡する（tiny/large 共通＝容量非依存）
-- 細い構造への正例点プロンプトは床側に解釈されうる（負例点/ボックスで修復可能）
-- present 系の代理指標は上記の真の失敗をどちらも検出できない——目視検証と面積プロファイルが不可欠
+- Surprisingly robust to brief full occlusion and crossings by a look-alike object (correct LOST -> re-identification, no ID switch)
+- Under strong motion blur it confidently tracks the blur smear on the wall as the "target" (identical for tiny and large = not a capacity issue)
+- Positive-point prompts on thin structures can be resolved to the floor instead (fixable with negative points or a box prompt)
+- Presence-based proxy metrics detect neither of the two real failures — visual verification and mask-area profiles are indispensable
