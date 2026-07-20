@@ -17,6 +17,7 @@ data/raw/*.mov
 data/raw/*.MOV
 data/frames/*/
 outputs/*/
+report/report.pdf
 
 # Local working files (not for sharing)
 CLAUDE.md
