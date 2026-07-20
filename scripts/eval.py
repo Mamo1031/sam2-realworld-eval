@@ -1,14 +1,15 @@
-"""追跡結果の定量指標を算出する。
+"""Compute quantitative tracking metrics.
 
-GT不要の代理指標 (track_log.csv から):
-  present_ratio     : マスクが存在したフレーム割合 (1.0=最後まで何か追えた)
-  frames_until_lost : 最初に見失うまでのフレーム数 (-1=最後まで保持)
-  max_centroid_jump : 重心の最大移動量(px)。大きいとID乗り換え/飛びの疑い
+GT-free proxy metrics (from track_log.csv):
+  present_ratio     : fraction of frames with a non-empty mask (1.0 = something was tracked to the end)
+  frames_until_lost : frame index of the first lost frame (-1 = never lost)
+  max_centroid_jump : max centroid displacement between consecutive mask frames (px);
+                      large values hint at ID switches / jumps
 
-スパースGTがあれば IoU も算出:
-  outputs/<clip>/gt/<frame>.png (白=対象) を置くと、対応フレームで mean IoU を計算。
+If sparse GT exists, mean IoU is also computed:
+  put outputs/<clip>/gt/<frame>.png (white = target) and IoU is evaluated on those frames.
 
-使い方:
+Usage:
   uv run python scripts/eval.py --clip A_baseline
 """
 import argparse
@@ -24,13 +25,13 @@ import numpy as np
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--clip", required=True)
-    ap.add_argument("--tag", default="", help="outputs/<clip>_<tag>/ を評価する (モデル比較用)")
+    ap.add_argument("--tag", default="", help="evaluate outputs/<clip>_<tag>/ (for model comparison)")
     args = ap.parse_args()
     out_dir = f"outputs/{args.clip}" + (f"_{args.tag}" if args.tag else "")
 
     log = f"{out_dir}/track_log.csv"
     if not os.path.exists(log):
-        raise SystemExit(f"track_log.csv がありません: {log}\n  先に track.py を実行してください。")
+        raise SystemExit(f"track_log.csv not found: {log}\n  Run track.py first.")
 
     rows = list(csv.DictReader(open(log)))
     n = len(rows)
@@ -57,7 +58,7 @@ def main():
     print(f"  frames_until_lost : {frames_until_lost}")
     print(f"  max_centroid_jump : {max_jump:.1f} px")
 
-    # --- スパースGTがあれば IoU ---
+    # --- mean IoU over sparse GT, if provided ---
     gt_files = sorted(glob.glob(f"{out_dir}/gt/*.png"))
     if gt_files:
         ious = []
