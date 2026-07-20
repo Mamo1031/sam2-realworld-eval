@@ -1,250 +1,250 @@
 ---
-title: "SAM2 の実世界データにおける批判的評価：室内特定物体のビデオ追跡"
-subtitle: "コード・データ: https://github.com/Mamo1031/sam2-realworld-eval"
-author: "Mamo Ota"
-date: "2026年7月20日"
-documentclass: ltjsarticle
-geometry: margin=23mm
-fontsize: 10.5pt
+title: "A Critical Real-World Evaluation of SAM 2: Video Tracking of a Specific Object Indoors"
+subtitle: "Code & data: https://github.com/Mamo1031/sam2-realworld-eval"
+author: "Mamoru Ota"
+date: "July 20, 2026"
+documentclass: article
+geometry: "a4paper, margin=23mm"
+fontsize: 11pt
 toc: true
 numbersections: true
 ---
 
 \newpage
 
-# 手法の紹介：SAM 2
+# The method under evaluation: SAM 2
 
-## 概要
+## Overview
 
-本レポートでは Meta AI が 2024 年に発表した **SAM 2 (Segment Anything Model 2)** [Ravi et al., 2024] を対象とする。SAM 2 は、静止画像のプロンプタブル・セグメンテーションを確立した SAM を動画に拡張したモデルであり、「動画中の任意のフレームで点・ボックス・マスクのプロンプトを与えると、その物体を動画全体にわたってセグメント・追跡する」タスク（Promptable Visual Segmentation）を解く。約 5.1 万本の動画に 3,550 万個のマスクを付与した大規模データセット SA-V を用いて訓練されており、ゼロショットでのビデオオブジェクトセグメンテーション（VOS）において当時の SOTA を達成した。
+This report evaluates **SAM 2 (Segment Anything Model 2)** [Ravi et al., 2024], released by Meta AI in 2024. SAM 2 extends SAM — which established promptable segmentation for still images — to video: given a point, box, or mask prompt on any frame of a video, it segments and tracks that object across the entire video (Promptable Visual Segmentation). It was trained on SA-V, a large-scale dataset of about 51K videos with 35.5M masks, and achieved state-of-the-art zero-shot video object segmentation (VOS) at the time of release.
 
-## アーキテクチャの要点
+## Architectural essentials
 
-SAM 2 の画像版 SAM からの本質的な差分は**ストリーミング・メモリ機構**である：
+The essential difference from image-only SAM is the **streaming memory mechanism**:
 
-- **画像エンコーダ（Hiera）**：各フレームを 1 回ずつストリーミング処理する（内部解像度は長辺 1024px）。
-- **メモリバンクとメモリアテンション**：直近 $N$ フレームの予測とプロンプトが与えられたフレームの特徴を FIFO キューとして保持し、現フレームの特徴をこれらとクロスアテンションさせてから マスクデコーダに渡す。これにより「過去にどう見えていたか」に基づいて対象を再同定できる。
-- **遮蔽ヘッド（occlusion head）**：対象が現フレームに**存在しない**可能性を明示的に予測する。遮蔽中に無理にマスクを出さず「不在」を出力できる点は、従来の VOS 手法に対する重要な差別化要素である。
+- **Image encoder (Hiera)**: processes each frame once, in streaming fashion (internal resolution caps the longer side at 1024 px).
+- **Memory bank and memory attention**: predictions from the most recent $N$ frames and the features of prompted frames are kept in a FIFO queue; the current frame's features cross-attend to them before reaching the mask decoder. This lets the model re-identify the target based on "how it looked before."
+- **Occlusion head**: explicitly predicts the possibility that the target is **absent** from the current frame. Being able to output "absent" instead of forcing a mask during occlusion is an important differentiator over prior VOS methods.
 
-## 本評価における対象機能の選定理由
+## Why these capabilities were chosen for evaluation
 
-画像単体のセグメンテーション性能（SAM から継承した部分）を試すのは再現実験に近い。本評価では SAM 2 の**差別化機能そのもの**——メモリ機構による追跡・遮蔽後の再同定・曖昧なプロンプトの解釈——が実世界データでどこまで通用するかを、失敗モードを 1 つずつ分離した自撮りデータで検証する。
+Testing single-image segmentation (the part inherited from SAM) would amount to a replication study. This evaluation instead probes SAM 2's **differentiating capabilities themselves** — memory-based tracking, re-identification after occlusion, and the interpretation of ambiguous prompts — on self-captured data designed to isolate one failure mode at a time.
 
-# 問題設定とデータ
+# Problem setting and data
 
-## 実世界の問題
+## The real-world problem
 
-**「室内で、特定の私物 1 つを動画中で追跡し続ける」**というタスクを設定した。家庭内ロボットや AR アシスタントが「あなたのマグカップ」を見失わずに追い続ける、という応用を想定している。この設定は以下の点でベンチマーク（DAVIS/YouTube-VOS 等）と質的に異なる：
+The task is: **"keep tracking one specific personal object in video, indoors."** The envisioned applications are a home robot or an AR assistant that must follow *your* mug without losing it. This setting differs qualitatively from benchmarks (DAVIS / YouTube-VOS etc.):
 
-- 対象は「カテゴリ」ではなく「特定個体」であり、**同種のそっくりな物体**と区別し続ける必要がある。
-- スマートフォンによる手持ち撮影で、モーションブラー・露出変動が現実的な水準で混入する。
-- プロンプトを置ける「きれいな初期フレーム」が保証されない。
+- The target is a **specific instance**, not a category, and must be distinguished from **look-alike objects of the same kind**.
+- Hand-held smartphone capture introduces motion blur and exposure variation at realistic levels.
+- A clean initial frame suitable for prompting is not guaranteed.
 
-## データ設計：1 クリップ = 1 条件
+## Data design: one clip = one condition
 
-失敗の原因を切り分けるため、**各クリップが単一の失敗誘発条件のみを変える**よう撮影を設計した（計 5 本、iPhone 横持ち、1920×1080 @ 29.97fps、5.7〜12.5 秒）。主対象は絵柄付きの白マグカップ（クリップ A/B/C/D で共通）、E のみ細い白ケーブルとした。背景は白壁＋木目フローリングで統一し、照明は室内灯で一定である。
+To keep failure causes separable, capture was designed so that **each clip varies exactly one failure-inducing condition** (5 clips total, landscape iPhone, 1920x1080 @ 29.97 fps, 5.7-12.5 s). The main target is a patterned white mug (shared across clips A/B/C/D); clip E uses a thin white cable instead. The background is a uniform white wall + wooden floor, under constant indoor lighting.
 
-| クリップ | 変える条件 | 狙う失敗モード | 長さ/フレーム数 |
+| Clip | Condition varied | Targeted failure mode | Length / frames |
 |:---|:---|:---|:---|
-| A（ベースライン） | 明るい・低速・遮蔽なし | （成功例の確保） | 11.2s / 336f |
-| B（短時間遮蔽） | 完全遮蔽 → 同位置に再登場 | 再同定失敗 | 11.7s / 350f |
-| C（類似物体） | 同柄のマグが対象近傍を交差 | ID 乗り換え | 12.5s / 374f |
-| D（高速移動） | 高速スイング（強いブラー） | 追従遅れ・ロスト | 5.7s / 171f |
-| E（細い構造） | 細い構造（ケーブル） | 境界マスク崩壊 | 11.3s / 338f |
+| A (baseline) | bright, slow, no occlusion | (secure a success case) | 11.2s / 336f |
+| B (brief occlusion) | full occlusion -> reappears at same spot | re-identification failure | 11.7s / 350f |
+| C (similar objects) | same-pattern mug crosses near the target | ID switch | 12.5s / 374f |
+| D (fast motion) | fast swings (strong blur) | tracking lag / loss | 5.7s / 171f |
+| E (thin structure) | thin structure (cable) | mask boundary collapse | 11.3s / 338f |
 
-なお、リポジトリ内のファイル・ディレクトリ名は撮影計画時の ID（`A_baseline`, `B1_occlusion_short`, `D_similar`, `E_fastmotion`, `F_thin`）のままであり、本文のラベル A〜E と上表の順で対応する（§5.4 の再現手順はこの内部 ID を用いる）。
+File and directory names inside the repository keep the IDs from the original capture plan (`A_baseline`, `B1_occlusion_short`, `D_similar`, `E_fastmotion`, `F_thin`); they correspond to labels A-E in the order of the table above (the reproduction steps in §5.4 use these internal IDs).
 
-当初 9 条件を計画したが時間制約により 5 条件に絞った（長時間遮蔽・照明変動・スケール変動・画面外退出は対象外。§4.4 の限界を参照）。
+Nine conditions were originally planned but were narrowed to five for time (long occlusion, lighting changes, scale changes, and out-of-frame exits are out of scope; see the limitations in §4.4).
 
-## 評価指標
+## Metrics
 
-密な GT アノテーションは作成していないため、GT 不要の代理指標を track_log から算出する：
+Since no dense GT annotation was produced, GT-free proxy metrics are computed from the track log:
 
-- **present_ratio**：マスクが出力されたフレームの割合。
-- **frames_until_lost**：最初にマスクが消えるまでのフレーム数（− は最後まで保持）。
-- **max_centroid_jump**：マスク重心の最大フレーム間移動量（px）。大きい値は ID 乗り換え・飛びの兆候。
+- **present_ratio**: fraction of frames with a non-empty output mask.
+- **frames_until_lost**: frame index at which the mask first disappears (− = kept to the end).
+- **max_centroid_jump**: maximum frame-to-frame displacement of the mask centroid (px). Large values hint at ID switches or jumps.
 
-これらに加え、**全クリップのマスクを目視検証**した。後述の通り、この目視検証が決定的に重要であった（代理指標だけでは検出できない失敗が 2 種類見つかった）。
+In addition, **the masks of every clip were verified visually**. As shown below, this visual verification proved decisive: two kinds of failure were found that the proxy metrics cannot detect at all.
 
-# 実験と結果
+# Experiments and results
 
-## パイプライン
+## Pipeline
 
-ffmpeg でフレーム列に展開（長辺 1024px にリサイズ。SAM 2 の内部解像度に合わせ、計算量を抑える）し、SAM 2.1（`sam2` 公式リポジトリ、checkpoint は tiny 149MB / large 857MB）の video predictor で追跡した。プロンプトは初期フレームに対するボックス（A/B/C/D）または正例点 3 点（E）。実行環境は RTX 3060 (12GB)、PyTorch 2.5.1+cu121。
+Videos are expanded into frame sequences with ffmpeg (longer side resized to 1024 px, matching SAM 2's internal resolution while reducing compute) and tracked with the SAM 2.1 video predictor (official `sam2` repository; checkpoints: tiny 149MB / large 857MB). Prompts are a box on the initial frame (A/B/C/D) or 3 positive points (E). Hardware: RTX 3060 (12GB), PyTorch 2.5.1+cu121.
 
-![プロンプト（緑）：左から A（f0, ボックス）、D（f80, ボックス）、E（f0, 正例 3 点）](figures/prompt_A.jpg){width=32%} ![ ](figures/prompt_E.jpg){width=32%} ![ ](figures/prompt_F.jpg){width=32%}
+![Prompts (green): from left, A (f0, box), D (f80, box), E (f0, 3 positive points)](figures/prompt_A.jpg){width=32%} ![ ](figures/prompt_E.jpg){width=32%} ![ ](figures/prompt_F.jpg){width=32%}
 
-**実世界データ由来の最初の障害**：クリップ D（高速移動）では対象が frame 0 に写っていなかった（腕がマグを持って画面内に振り込んでくる構成のため、対象の初登場は frame 80）。SAM 2 の API はプロンプトフレームを任意に選べるが、我々の当初のパイプラインは frame 0 固定を仮定していた。`--prompt-frame` オプションを追加して対応した（§5）。「プロンプトを置ける品質のフレームが先頭にあるとは限らない」ことは、ベンチマークでは顕在化しない実運用上の落とし穴である。
+**The first obstacle caused by real-world data**: in clip D (fast motion) the target is not visible in frame 0 (an arm swings the mug into view, so the target first appears at frame 80). SAM 2's API allows prompting on any frame, but our initial pipeline assumed frame 0. A `--prompt-frame` option was added to handle this (§5). "A frame of promptable quality is not necessarily the first one" is a practical pitfall that never surfaces on benchmarks.
 
-## 定量結果
+## Quantitative results
 
-**large モデル：**
+**large model:**
 
-| クリップ | frames | present_ratio | frames_until_lost | max_jump (px) | 目視判定 |
+| Clip | frames | present_ratio | frames_until_lost | max_jump (px) | Visual verdict |
 |:---|---:|---:|---:|---:|:---|
-| A | 336 | 1.000 | − | 9.4 | ○ 全編正確 |
-| B | 350 | 0.640 | 99 | 13.0 | ○ 遮蔽中 LOST → 再同定成功 |
-| C | 374 | 0.944 | 135 | 142.0 | ○ ID 維持（ジャンプは指標の artifact） |
-| D | 91 | 1.000 | − | 155.9 | × ブラー最大区間で壁を誤マスク |
-| E（正例 3 点） | 338 | 1.000 | − | 32.3 | × **床全体**を誤選択 |
-| E（+負例 3 点） | 338 | 1.000 | − | 96.2 | ○ ケーブルを最後まで追跡 |
-| E（ボックス） | 338 | 1.000 | − | 95.7 | ○ 同上 |
+| A | 336 | 1.000 | − | 9.4 | OK — accurate throughout |
+| B | 350 | 0.640 | 99 | 13.0 | OK — LOST during occlusion -> re-ID success |
+| C | 374 | 0.944 | 135 | 142.0 | OK — ID kept (jump is a metric artifact) |
+| D | 91 | 1.000 | − | 155.9 | FAIL — false mask on the wall at peak blur |
+| E (3 positive pts) | 338 | 1.000 | − | 32.3 | FAIL — selects the **entire floor** |
+| E (+3 negative pts) | 338 | 1.000 | − | 96.2 | OK — tracks the cable to the end |
+| E (box) | 338 | 1.000 | − | 95.7 | OK — same as above |
 
-**tiny モデル（アブレーション）**：A/B/C/D は large とほぼ同一の数値（present_ratio・LOST 区間が完全に一致、max_jump は ±3px 以内）であり、目視でも同じ挙動・同じ失敗を示した。唯一の質的な差は E（細い構造）であった（§3.6）。
+**tiny model (ablation)**: on A/B/C/D the numbers are nearly identical to large (present_ratio and LOST intervals match exactly; max_jump within ±3 px), and visual inspection shows the same behavior and the same failures. The only qualitative difference is on E (thin structure) (§3.6).
 
-![presence タイムライン（large）。B の LOST は遮蔽中の正しい挙動である一方、E は present=100% でも追跡対象が誤っている——presence 系指標の盲点を示す。](figures/fig_presence_timeline.png){width=95%}
+![Presence timeline (large). B's LOST is correct behavior during occlusion, whereas E has present = 100% while tracking the wrong thing — illustrating the blind spot of presence-based metrics.](figures/fig_presence_timeline.png){width=95%}
 
-## クリップ別の結果
+## Per-clip results
 
-### A（ベースライン）：成功（想定通り）
+### A (baseline): success (as expected)
 
-好条件下では完璧に動作した。手指がハンドルを握った状態でもマスクはマグ本体＋ハンドルに正確に張り付き、重心の最大ジャンプは 9.4px（映像上の実運動と一致）。以降のクリップの失敗が「モデルの基礎力不足」ではなく付加した条件に起因することの対照実験となる。
+Under favorable conditions the model works flawlessly. Even with fingers gripping the handle, the mask adheres accurately to the mug body + handle, and the maximum centroid jump is 9.4 px (consistent with the actual motion in the video). This serves as the control showing that failures in the other clips stem from the added conditions, not from a lack of basic capability.
 
-![クリップ A, f150：手指との接触があってもマスクは正確。](figures/A_f150_success.jpg){width=60%}
+![Clip A, f150: the mask stays accurate despite hand contact.](figures/A_f150_success.jpg){width=60%}
 
-### B（短時間遮蔽）：再同定に成功（予想に反して失敗せず）
+### B (brief occlusion): re-identification succeeds (contrary to expectation)
 
-iPad ケースでマグを 2 回、完全に遮蔽した（f99–188 の約 3 秒、f252–287 の約 1.2 秒）。SAM 2 は遮蔽中**マスクを出力せず**（遮蔽ヘッドが機能）、対象が再露出すると**同位置で即座に再同定**した。復帰時の重心ジャンプは 13px 以下で、誤対象への乗り移りはない。present_ratio 0.640 という数字だけ見ると「4 割失敗」に見えるが、実態は教科書通りの正しい挙動である。
+The mug was fully occluded twice with an iPad case (f99-188, ~3 s; f252-287, ~1.2 s). SAM 2 **outputs no mask during occlusion** (the occlusion head doing its job) and **re-identifies the target immediately at the same spot** once it is re-exposed. The centroid jump on recovery is at most 13 px, with no drift onto a wrong object. The raw number present_ratio = 0.640 looks like "40% failure," but the actual behavior is textbook-correct.
 
-![B：f98 遮蔽直前（マスクは残存スリバー）→ f120 完全遮蔽中（正しく LOST）→ f189 再露出と同時に再同定。](figures/B1_f098_occluding.jpg){width=32%} ![ ](figures/B1_f120_lost.jpg){width=32%} ![ ](figures/B1_f189_reid.jpg){width=32%}
+![B: f98 just before occlusion (a residual sliver of mask) -> f120 fully occluded (correctly LOST) -> f189 re-identified the moment it is re-exposed.](figures/B1_f098_occluding.jpg){width=32%} ![ ](figures/B1_f120_lost.jpg){width=32%} ![ ](figures/B1_f189_reid.jpg){width=32%}
 
-### C（類似物体）：ID 乗り換えは起きず、メモリ機構の頑健性を確認
+### C (similar objects): no ID switch — the memory mechanism proves robust
 
-同じ絵柄のマグ（別サイズ）を対象の眼前で 2 回交差させ、対象を完全に隠した。max_centroid_jump 142px は一見 ID スイッチを示唆するが、フレームを検証すると全く逆の結論になった：
+A mug with the same pattern (different size) crossed in front of the target twice, fully hiding it. max_centroid_jump = 142 px superficially suggests an ID switch, but frame inspection leads to the opposite conclusion:
 
-1. 交差中（f135–146）：対象が完全に隠れ、マスクは正しく消失。
-2. f147–150：対象がそっくりマグの**背後から数ピクセルはみ出した縁の部分だけ**をマスクが捉える（下図中央のスリバー）。
-3. f160：両者が分離すると、マスクは**正しい方（元の対象）**に完全復帰。偽物には一度も乗り移らなかった（2 回の交差とも、また tiny でも同様）。
+1. During the crossing (f135-146): the target is fully hidden and the mask correctly disappears.
+2. f147-150: the mask captures **only the few-pixel edge of the target peeking out from behind** the look-alike (the sliver in the middle figure below).
+3. f160: once the two separate, the mask fully returns to **the correct, original target**. It never latched onto the impostor (in both crossings, and likewise with tiny).
 
-142px のジャンプは「スリバー → 全体マスク」への重心移動であり、**指標のアーティファクト**である。max_centroid_jump を ID スイッチの検出器として使うことの危うさを示している。
+The 142 px jump is the centroid moving from "sliver" to "full mask" — a **metric artifact**. It illustrates the danger of using max_centroid_jump as an ID-switch detector.
 
-![C：f134 交差直前 → f147 真の対象のはみ出た縁のみを捕捉（スリバー）→ f160 正対象に完全復帰。](figures/D_f134_crossing.jpg){width=32%} ![ ](figures/D_f147_sliver.jpg){width=32%} ![ ](figures/D_f160_recovered.jpg){width=32%}
+![C: f134 just before the crossing -> f147 only the protruding edge of the true target is captured (sliver) -> f160 full recovery onto the correct target.](figures/D_f134_crossing.jpg){width=32%} ![ ](figures/D_f147_sliver.jpg){width=32%} ![ ](figures/D_f160_recovered.jpg){width=32%}
 
-### D（高速移動）：「ロストしない」が「正しくもない」——最も示唆的な失敗
+### D (fast motion): "never lost" but "not right either" — the most instructive failure
 
-マグを画面端から端へ高速スイングさせた。予想した失敗は「追従遅れ・ロスト」だったが、実際に起きたのはより厄介な失敗である：
+The mug was swung rapidly from edge to edge. The expected failure was "tracking lag / loss," but what actually happens is more insidious:
 
-- スイングの折り返し（減速）区間では正確に追従する（f80, f165）。
-- **最高速区間では、マスクが壁に残るモーションブラーの霞に張り付く**（f94, f146）。ブラーで半透明の尾を引いた「マグの残像」が壁の広い領域を覆い、SAM 2 はそれを対象として大面積のマスクを出力する。
-- その結果 present_ratio は 1.000、つまり**指標上は完全成功**となる。マスク面積の推移（下図）には f90 の谷（2,290px まで消失）と誤マスク時の異常な膨張が現れており、面積プロファイルが失敗の唯一の定量的シグナルだった。
+- Around the turning points of the swing (deceleration), tracking is accurate (f80, f165).
+- **At peak speed, the mask latches onto the motion-blur haze left on the wall** (f94, f146). The blurred, semi-transparent "afterimage" of the mug covers a wide area of the wall, and SAM 2 outputs a large mask over it as the target.
+- As a result present_ratio = 1.000 — **a complete success according to the metric**. The mask-area profile (below) shows the dip at f90 (down to 2,290 px) and abnormal inflation during the false masks; the area profile was the only quantitative signal of this failure.
 
-![クリップ D のマスク面積推移。f90 でほぼ消失後、「回復」した面積の実体は壁のブラー痕である。](figures/fig_E_area.png){width=90%}
+![Mask-area profile of clip D. After nearly vanishing at f90, the "recovered" area is actually the blur smear on the wall.](figures/fig_E_area.png){width=90%}
 
-![D：f80 プロンプト（正確）→ f94 壁の霞を誤マスク → f146 ブラー痕に大面積で張り付く → f165 減速後は正しく復帰。](figures/E_f080_prompt.jpg){width=24%} ![ ](figures/E_f094_wallblob.jpg){width=24%} ![ ](figures/E_f146_blursmear.jpg){width=24%} ![ ](figures/E_f165_recovered.jpg){width=24%}
+![D: f80 prompt (accurate) -> f94 false mask on the wall haze -> f146 large mask stuck to the blur smear -> f165 correct again after deceleration.](figures/E_f080_prompt.jpg){width=24%} ![ ](figures/E_f094_wallblob.jpg){width=24%} ![ ](figures/E_f146_blursmear.jpg){width=24%} ![ ](figures/E_f165_recovered.jpg){width=24%}
 
-### E（細い構造）：プロンプト解釈の失敗——present=100% のまま完全に誤った対象を追跡
+### E (thin structure): prompt-interpretation failure — tracking an entirely wrong object at present = 100%
 
-床に置いた白ケーブルに正例点 3 点を与えたところ、large モデルは**ケーブルではなく床全体**（ケーブルを穴として除外した領域、面積約 15 万 px）をセグメントし、それを 338 フレーム追跡し続けた。present_ratio は 1.000 であり、**代理指標はこの完全な失敗を検出できない**。
+Given 3 positive points on a white cable lying on the floor, the large model segments **the entire floor rather than the cable** (the region with the cable carved out as a hole, ~150K px) and tracks it for all 338 frames. present_ratio is 1.000: **the proxy metrics cannot detect this complete failure.**
 
-原因はプロンプトの曖昧性解決にあると考えられる。点プロンプトは「この点を含む物体」を指すが、幅数ピクセルの細い構造では、点が意味する物体として「ケーブル」と「ケーブルが乗っている床」の両解釈が成立する。SAM 系のマルチマスク出力はこの曖昧性を confidence で解決するが、大きく整合的な領域（床）が選好されたと解釈できる。
+The cause appears to lie in ambiguity resolution. A point prompt means "the object containing this point," but for a structure a few pixels wide, both "the cable" and "the floor the cable lies on" are valid readings. SAM-family models resolve this ambiguity via confidence over multi-mask outputs, and here the large, coherent region (the floor) won.
 
-### E（細い構造）の修復実験と tiny との比較
+### Repairing E, and the comparison with tiny
 
-エンジニアリング的な回避策を 2 種類検証した。いずれも**完全に機能した**：
+Two engineering workarounds were tested. Both **work completely**:
 
-| 変種 | 初期マスク | 平均面積 | 結果 |
+| Variant | Initial mask | Mean area | Outcome |
 |:---|:---|---:|:---|
-| 正例 3 点（large） | 床全体 | 149,118 px | × 全編誤追跡 |
-| 正例 3 点＋負例 3 点（large） | ケーブル | 約 8,600 px | ○ 全編正しく追跡 |
-| ボックス（large） | ケーブル | 約 8,800 px | ○ 全編正しく追跡 |
-| 正例 3 点（tiny） | ケーブル＋床の断片 | 10,313 px | ▲ 部分的・断片的 |
+| 3 positive pts (large) | entire floor | 149,118 px | FAIL — wrong object throughout |
+| 3 positive + 3 negative pts (large) | cable | ~8,600 px | OK — correct throughout |
+| box (large) | cable | ~8,800 px | OK — correct throughout |
+| 3 positive pts (tiny) | cable + floor fragments | 10,313 px | partial — partial, fragmented |
 
-興味深いことに、**同じ 3 点プロンプトに対する解釈がモデルサイズで質的に逆転した**：large は「整合的だが完全に誤った」床マスクを、tiny は「対象には近いが断片的な」マスクを出した。容量の大きいモデルほど良いとは限らず、曖昧な入力に対しては「自信を持って間違える」ことを示す例である。
+Interestingly, **the interpretation of the same 3-point prompt inverts qualitatively with model size**: large produces a "coherent but entirely wrong" floor mask, while tiny produces a "closer to the target but fragmented" one. Bigger is not always better — on ambiguous input, the larger model errs *with confidence*.
 
-![E（細い構造）：正例 3 点のみ（large）は床全体を選択（左）。負例 3 点を追加すると全編ケーブルに正しく追従（中央 f0、右 f250）。](figures/F_f000_floorfail.jpg){width=32%} ![ ](figures/Ffix_f000_ok.jpg){width=32%} ![ ](figures/Ffix_f250_ok.jpg){width=32%}
+![E (thin structure): 3 positive points alone (large) select the floor (left). Adding 3 negative points yields correct cable tracking throughout (middle f0, right f250).](figures/F_f000_floorfail.jpg){width=32%} ![ ](figures/Ffix_f000_ok.jpg){width=32%} ![ ](figures/Ffix_f250_ok.jpg){width=32%}
 
-なお修復後もマスク境界にはギザつき・数 px の膨張が残る。内部解像度 1024px でマスクは低解像度から復号されるため、幅数 px の構造では境界精度に本質的な限界がある（当初想定した「境界マスク崩壊」はこの形で部分的に確認された）。
+Even after the repair, the mask boundary retains jaggedness and a few pixels of dilation. Since masks are decoded from low resolution at an internal resolution of 1024 px, boundary precision on structures a few pixels wide has an inherent limit (the originally anticipated "boundary collapse" was confirmed in this partial form).
 
-## tiny vs large アブレーションまとめ
+## tiny vs. large ablation summary
 
-| 観点 | 結果 |
+| Aspect | Result |
 |:---|:---|
-| A/B/C/D の指標 | ほぼ完全一致（LOST 区間まで同一） |
-| D の壁ブラー誤マスク | **tiny でも同一の失敗** → 容量不足ではなくアルゴリズム起因 |
-| C の ID 維持 | 両モデルとも維持 → メモリ機構の頑健性はサイズ非依存 |
-| E のプロンプト解釈 | 質的に逆転（large: 床 / tiny: 断片的ケーブル） |
+| Metrics on A/B/C/D | near-exact match (down to identical LOST intervals) |
+| D's wall-blur false mask | **identical failure with tiny** -> algorithmic, not capacity-related |
+| C's ID persistence | kept by both models -> memory robustness is size-independent |
+| E's prompt interpretation | qualitative inversion (large: floor / tiny: fragmented cable) |
 
-追跡そのものの挙動がモデルサイズにほぼ依存しないという結果は、実運用では 6 分の 1 のサイズの tiny で十分な場面が多いことを示唆する。
+That tracking behavior itself barely depends on model size suggests that in practice the 6x-smaller tiny model suffices in many settings.
 
-# 考察
+# Discussion
 
-## 失敗の分類：データ品質起因か、アルゴリズム前提起因か
+## Classifying the failures: data-quality vs. algorithmic-assumption
 
-**D（ブラー誤マスク）— 両方の要素を持つが、本質はアルゴリズム前提の破れ。**
-モーションブラー自体はデータ品質の問題であり、シャッタースピード優先の撮影や 60fps 化で軽減できる（データ側の回避策）。しかし tiny/large が同一に失敗したこと、そして「ブラーの霞という*見た目がそれらしい領域*に大面積マスクを自信を持って出す」ことは、SAM 2 のメモリ照合が**外観の類似性に基づいており、物体の物理的実在性（壁はマグではない）を考慮しない**というアルゴリズム前提の帰結である。遮蔽ヘッドは「見えない」ことは検出できるが、「見えているものが偽物」であることは検出できない。
+**D (blur false-mask) — has both ingredients, but is essentially a broken algorithmic assumption.**
+Motion blur itself is a data-quality issue, mitigable by shutter-priority capture or 60 fps recording (a data-side workaround). But the facts that tiny and large fail identically, and that the model confidently emits a large mask over *a plausibly-looking blur haze*, follow from an algorithmic assumption: SAM 2's memory matching is **appearance-based and has no notion of physical objecthood** (a wall is not a mug). The occlusion head can detect "not visible," but not "what is visible is an impostor."
 
-**E（床の誤選択）— 純粋にアルゴリズム（プロンプト設計）起因。**
-データはブラーもなく静的で高品質である。失敗はプロンプトの曖昧性解決の設計に起因し、実際、同じデータのまま負例点の追加だけで完全に修復できた。ただしこれは「ユーザーが失敗を見てから対話的に修正できる」ことを前提としており、全自動パイプラインではこの前提自体が成立しない点に注意が必要である。
+**E (floor mis-selection) — purely algorithmic (prompt design).**
+The data here is static, blur-free, high quality. The failure stems from ambiguity resolution in prompting; indeed it was fully repaired on the very same data just by adding negative points. Note, however, that this presumes a user who can see the failure and correct it interactively — an assumption that does not hold in fully automated pipelines.
 
-**B/C（遮蔽・類似物体）— 頑健性を確認。**
-事前に予想した「再同定失敗」「ID 乗り換え」はいずれも起きなかった。メモリバンクにプロンプトフレームの外観が保持され続ける設計が、短時間遮蔽と類似物体交差に対して有効に機能している。ただし §4.4 の通り、この結論は本データの条件（数秒の遮蔽、同柄・別サイズの類似物体、静的カメラ）の範囲内に限られる。
+**B/C (occlusion, similar objects) — robustness confirmed.**
+Neither of the anticipated failures ("re-identification failure," "ID switch") occurred. The design decision to keep the prompted frame's appearance permanently in the memory bank works well against brief occlusion and look-alike crossings. As noted in §4.4, this conclusion is limited to the conditions of this data (few-second occlusions, same-pattern but different-size look-alike, static camera).
 
-## 代理指標の盲点——本評価で最も一般性のある知見
+## The blind spot of proxy metrics — the most generalizable finding of this evaluation
 
-GT 不要の代理指標は、今回の 2 つの真の失敗（D・E）を**どちらも検出できなかった**（いずれも present_ratio = 1.000）。逆に、正しい挙動（B の遮蔽中 LOST）を最も低いスコア（0.640）にした。max_centroid_jump も C で偽陽性を出した。まとめると：
+The GT-free proxy metrics detected **neither** of the two real failures (D and E — both scored present_ratio = 1.000), while assigning the lowest score (0.640) to the *correct* behavior (B's LOST during occlusion). max_centroid_jump also produced a false positive on C. In summary:
 
-- presence 系指標は「何かをマスクし続けたこと」しか測っておらず、**それが正しい対象である保証がない**。
-- マスク面積の時系列は異常検知のシグナルとしては有用（E の谷と膨張、F の 15 万 px という桁違いの値はいずれも異常として検出可能）。
-- **少数フレームでよいので GT による IoU 検証、または人間の目視検証が不可欠**。全自動評価の数字だけを信頼してはならない。
+- Presence-based metrics only measure "something kept being masked" — **with no guarantee it is the right object**.
+- The mask-area time series is useful as an anomaly signal (D's dip and inflation, and E's off-by-an-order-of-magnitude 150K px are all detectable as anomalies).
+- **IoU checks against even a handful of GT frames, or human visual verification, are indispensable.** Fully automated evaluation numbers must not be trusted on their own.
 
-## 提案する回避策・改善案
+## Proposed workarounds and improvements
 
-**運用（データ側）**：(1) 高速物体には 60fps・高速シャッターでの撮影を要求する。(2) プロンプトフレームは自動で先頭にせず、対象が明瞭なフレームを選ぶ（本評価では `--prompt-frame` で対応）。
+**Operations (data side)**: (1) Require 60 fps / fast-shutter capture for fast objects. (2) Do not default the prompt to the first frame; choose a frame where the target is clear (handled here via `--prompt-frame`).
 
-**プロンプト設計**：(3) 細い・小さい対象には正例点のみを避け、負例点かボックスを必ず併用する。(4) プロンプト直後に初期マスク面積を対象の期待サイズと照合し、桁違いなら即座に警告する（E の失敗は frame 0 の時点で面積 16 万 px として検出可能だった）。
+**Prompt design**: (3) For thin or small targets, never use positive points alone; always add negative points or a box. (4) Immediately after prompting, compare the initial mask area against the expected object size and warn on an order-of-magnitude mismatch (E's failure was detectable at frame 0 as a 160K px area).
 
-**アルゴリズム側（改善案）**：(5) マスク面積・重心速度の時系列に対する異常検知を追跡層の上に載せ、異常時に再プロンプトを促す。(6) メモリ照合スコアが低い区間（D のブラー区間に相当）ではマスク出力を抑制する、より保守的な確信度校正。
+**Algorithm side (improvements)**: (5) Layer anomaly detection over the mask-area and centroid-velocity time series, prompting re-annotation when triggered. (6) More conservative confidence calibration that suppresses mask output when the memory-matching score is low (as in D's blur interval).
 
-## 本評価の限界
+## Limitations of this evaluation
 
-- 5 条件のみで、長時間遮蔽・照明急変・画面外退出・スケール激変は未検証（当初計画の C/G/H/I を時間制約で削除）。
-- 類似物体（C）は同柄だがサイズが異なる。完全に同一の個体ペアならば ID 乗り換えが誘発される可能性は残る。
-- 環境が単一（同じ部屋・同じ床と壁）で、屋外・雑然とした背景は未検証。
-- 密な GT がないため IoU 系の定量値はなく、マスク品質の評価は目視と面積プロファイルに依存する。
-- D の追跡は 91 フレームのみ（対象初登場の f80 以降）。
+- Only 5 conditions; long occlusion, abrupt lighting changes, out-of-frame exits, and extreme scale changes remain untested (conditions C/G/H/I of the original plan were dropped for time).
+- The look-alike in C shares the pattern but differs in size. A truly identical twin object might still induce an ID switch.
+- Single environment (same room, same floor and wall); outdoor and cluttered scenes untested.
+- Without dense GT there are no IoU-style scores; mask-quality assessment relies on visual inspection and area profiles.
+- Tracking in D covers only 91 frames (from the target's first appearance at f80).
 
-# 実装の詳細と加えた修正
+# Implementation details and modifications
 
-## 環境
+## Environment
 
-`uv` 管理の Python 3.12 環境。PyTorch 2.5.1 + CUDA 12.1（RTX 3060, 12GB, ドライバ 535 系のため cu121 を選択）。`facebookresearch/sam2` を editable インストールし、CUDA 拡張はビルドしない設定（`SAM2_BUILD_CUDA=0`）とした。この場合マスクの穴埋め後処理（`fill_holes_in_mask_scores`）がスキップされる旨の警告が出るが、公式ドキュメントの通り結果には実質影響しない。checkpoint は sam2.1_hiera_tiny（149MB）と sam2.1_hiera_large（857MB）。
+A `uv`-managed Python 3.12 environment. PyTorch 2.5.1 + CUDA 12.1 (RTX 3060, 12GB; cu121 chosen because of the 535-series driver). `facebookresearch/sam2` installed editable with the CUDA extension disabled (`SAM2_BUILD_CUDA=0`); this triggers a warning that the mask hole-filling post-process (`fill_holes_in_mask_scores`) is skipped, which per the official documentation has no practical effect on results. Checkpoints: sam2.1_hiera_tiny (149MB) and sam2.1_hiera_large (857MB).
 
-## パイプライン（すべて自作スクリプト）
+## Pipeline (all scripts written for this project)
 
-| スクリプト | 機能 |
+| Script | Function |
 |:---|:---|
-| `extract_frames.py` | ffmpeg で動画 → JPEG 列（長辺 1024px キャップ、fps 指定可） |
-| `track.py` | プロンプト解決 → `build_sam2_video_predictor` → 全編伝播 → マスク PNG + track_log.csv |
-| `eval.py` | present_ratio / frames_until_lost / max_centroid_jump（スパース GT があれば IoU も） |
-| `make_overlay.py` | マスクを重畳した検証動画（LOST フレームは赤枠表示） |
+| `extract_frames.py` | ffmpeg video -> JPEG frames (longer side capped at 1024 px, optional fps) |
+| `track.py` | prompt resolution -> `build_sam2_video_predictor` -> full propagation -> mask PNGs + track_log.csv |
+| `eval.py` | present_ratio / frames_until_lost / max_centroid_jump (IoU when sparse GT exists) |
+| `make_overlay.py` | verification video with mask overlay (LOST frames flagged with a red border) |
 
-プロンプトは `data/prompts/<clip>.json` に宣言的に保存し（`{"frame": 80, "box": [...]}` 形式）、実験の再現性を担保した。実行時の実際のプロンプトは `outputs/<clip>/prompt.json` にも記録される。
+Prompts are stored declaratively in `data/prompts/<clip>.json` (format: `{"frame": 80, "box": [...]}`), ensuring reproducibility; the prompt actually used at runtime is also recorded to `outputs/<clip>/prompt.json`.
 
-## 実データ対応で加えた修正
+## Modifications made for real-world data
 
-1. **`--prompt-frame`（track.py）**：プロンプトを任意フレームに置けるようにした。クリップ D で対象が frame 0 に存在しなかったため必要になった修正であり、「初期フレームにきれいな対象が写っている」というベンチマーク的前提が実データで破れる具体例である。
-2. **`--tag`（track.py / eval.py / make_overlay.py）**：出力先を `outputs/<clip>_<tag>/` に分岐させ、tiny アブレーションと E の修復実験（`fixneg` / `fixbox`）を上書きなしで並存できるようにした。
-3. **E（細い構造）の負例点プロンプト**：正例 3 点＋負例 3 点（床上）の組で床の誤選択を修復した（§3.6）。
+1. **`--prompt-frame` (track.py)**: allows the prompt to be placed on an arbitrary frame. It became necessary because the target of clip D does not exist in frame 0 — a concrete case of the benchmark-style assumption "a clean target is visible in the first frame" breaking on real data.
+2. **`--tag` (track.py / eval.py / make_overlay.py)**: redirects outputs to `outputs/<clip>_<tag>/`, letting the tiny ablation and the E repair experiments (`fixneg` / `fixbox`) coexist without overwriting.
+3. **Negative-point prompt for E**: the 3-positive + 3-negative (on the floor) combination repaired the floor mis-selection (§3.6).
 
-## 再現手順
+## Reproduction
 
-コード・スクリプト・プロンプト定義の一式は https://github.com/Mamo1031/sam2-realworld-eval にある。
+The complete code, scripts, and prompt definitions are available at https://github.com/Mamo1031/sam2-realworld-eval.
 
 ```
 uv run python scripts/extract_frames.py --clip A_baseline
 uv run python scripts/track.py --clip A_baseline --model large
 uv run python scripts/eval.py  --clip A_baseline
 uv run python scripts/make_overlay.py --clip A_baseline --fps 30
-# アブレーション例
+# ablation example
 uv run python scripts/track.py --clip F_thin --model large --tag fixneg \
     --points "405,515,1 640,415,1 790,470,1 250,480,0 680,470,0 850,530,0"
 ```
 
-# 結論
+# Conclusion
 
-自撮りの 5 クリップによる批判的評価から、SAM 2 のビデオ追跡は（1）短時間の完全遮蔽と類似物体の交差に対して予想以上に頑健である一方、（2）強いモーションブラー下では「壁のブラー痕」という物理的に無意味な領域を自信を持って追跡し、（3）細い構造への点プロンプトでは対象の解釈自体を誤ること、そして（4）これらの失敗はいずれも presence 系の代理指標では検出不能であることを示した。失敗の主因はデータ品質そのものよりも、「外観の類似性がすべて」というモデルの前提が実世界の物理と乖離する場面にあり、プロンプト設計と出力の異常検知という軽量なエンジニアリングで大部分が緩和可能である。
+This critical evaluation on five self-captured clips showed that SAM 2's video tracking is (1) more robust than expected to brief full occlusion and crossings by a look-alike object, while (2) under strong motion blur it confidently tracks a physically meaningless region — the blur smear on a wall; (3) with point prompts on thin structures it can misinterpret which object is meant in the first place; and (4) none of these failures are detectable by presence-based proxy metrics. The failures stem less from data quality per se than from the places where the model's "appearance similarity is everything" assumption diverges from real-world physics — and most of them can be mitigated with lightweight engineering: careful prompt design and anomaly detection over the outputs.
 
-# 参考文献 {-}
+# References {-}
 
 - N. Ravi, V. Gabeur, Y.-T. Hu, R. Hu, C. Ryali, T. Ma, H. Khedr, R. Rädle, C. Rolland, L. Gustafson, E. Mintun, J. Pan, K. V. Alwala, N. Carion, C.-Y. Wu, R. Girshick, P. Dollár, C. Feichtenhofer. "SAM 2: Segment Anything in Images and Videos." arXiv:2408.00714, 2024. https://github.com/facebookresearch/sam2
 - A. Kirillov, E. Mintun, N. Ravi, H. Mao, C. Rolland, L. Gustafson, T. Xiao, S. Whitehead, A. C. Berg, W.-Y. Lo, P. Dollár, R. Girshick. "Segment Anything." ICCV 2023.
